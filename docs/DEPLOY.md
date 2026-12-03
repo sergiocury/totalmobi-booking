@@ -2,6 +2,53 @@
 
 > Do computador do Sérgio para `booking.totalmobi.pt`.
 > Escrito a 2026-08-21. **Publicado a 2026-08-23** — o que está aqui foi feito.
+>
+> **Desde 2026-12 corre no servidor Hetzner, não na Vercel** — ver a secção
+> logo abaixo. O resto do documento (Vercel, passos 1 a 5) fica como registo
+> de como foi publicado a primeira vez; o agendador (passo 4) e o Brevo (passo 5)
+> continuam a valer.
+
+---
+
+## Hetzner (2026-12-03)
+
+O mesmo esquema da Casa Particular (`C:\Users\sergi\dev\casaparticular\DEPLOY.md`),
+no mesmo servidor `178.105.82.160`, junto do n8n, da Evolution API e da Casa
+Particular, que **não podem ser afetados**.
+
+```
+push na master → GitHub Actions: build da imagem → GHCR (ghcr.io/sergiocury/totalmobi-booking)
+              → SSH ao servidor: docker compose pull && up -d
+Internet → Nginx :443 (/etc/nginx/sites-available/booking, Let's Encrypt) → 127.0.0.1:3001 → container "booking"
+```
+
+- Ficheiros no repo: `Dockerfile`, `.dockerignore`, `.github/workflows/deploy.yml`,
+  `deploy/docker-compose.yml`, `deploy/nginx/booking.conf`, `deploy/producao.env.exemplo`.
+- No servidor, em `/opt/booking`: `docker-compose.yml` (copiado a cada deploy), `.env`
+  (`chmod 600`; o local é `deploy/.env.producao`, fora do git) e `versoes.txt`.
+- Container só em **127.0.0.1:3001**, `mem_limit 768m`, utilizador `node`; o
+  healthcheck é o `/favicon.ico` (responde sem ir à base).
+- GitHub → Settings → Secrets and variables → Actions:
+  Variables `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_SUPABASE_URL`,
+  `NEXT_PUBLIC_SUPABASE_ANON_KEY`; Secrets `DEPLOY_SSH_KEY` (a mesma chave de
+  deploy da Casa Particular, `~/.ssh/casaparticular_deploy`) e `DEPLOY_HOST`.
+  As `NEXT_PUBLIC_*` ficam gravadas na imagem: mudar uma obriga a novo build.
+- **O agendador não muda:** o `pg_cron` chama `https://booking.totalmobi.pt/api/notificacoes/tick`,
+  que passa a chegar ao servidor novo com o DNS.
+- **Brevo:** num IP fixo, autorizar `178.105.82.160` (Security → Authorised IPs)
+  ou manter o bloqueio por IP desligado.
+
+```bash
+ssh root@178.105.82.160
+cd /opt/booking
+docker compose ps; docker logs --tail 200 -f booking   # estado e logs
+docker compose restart                                 # reiniciar
+TAG=<commit anterior de versoes.txt> docker compose up -d   # reverter (com docker login ghcr.io)
+nginx -t && systemctl reload nginx                     # SEMPRE nginx -t antes
+```
+
+Os registos DNS anteriores (one.com), para reverter: `booking` CNAME
+`620bf25dcc205a04.vercel-dns-017.com` (Vercel).
 
 ---
 
