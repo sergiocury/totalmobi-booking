@@ -1,0 +1,19 @@
+# Totalmobi Booking no servidor Hetzner (178.105.82.160), em /opt/booking.
+# O workflow do GitHub Actions copia este ficheiro a cada deploy; o .env fica só
+# no servidor (nunca no repositório). A Casa Particular usa a 3000; aqui é a 3001.
+services:
+  web:
+    image: ghcr.io/sergiocury/totalmobi-booking:${TAG:-latest}
+    container_name: booking
+    restart: unless-stopped
+    env_file: .env
+    # Só para o Nginx do próprio servidor: nunca exposto na internet.
+    ports:
+      - "127.0.0.1:3001:3000"
+    # Não pode afetar o n8n, a Evolution nem a Casa Particular.
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

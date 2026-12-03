@@ -1,7 +1,17 @@
+import path from 'node:path';
+
 import type { NextConfig } from 'next';
 
 const config: NextConfig = {
   reactStrictMode: true,
+
+  /**
+   * Imagem Docker para o servidor Hetzner (2026-12-03, ver docs/DEPLOY.md):
+   * `standalone` junta só o que a app precisa para correr, e a raiz do
+   * monorepo como raiz do tracing deixa entrar os `packages/*`.
+   */
+  output: 'standalone',
+  outputFileTracingRoot: path.resolve(process.cwd(), '../..'),
 
   /**
    * Os pacotes do monorepo são publicados como TypeScript, sem passo de build.

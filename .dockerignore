@@ -1,0 +1,18 @@
+# O que não entra no contexto do build Docker.
+.git
+.github
+**/node_modules
+**/.next
+**/.turbo
+.env
+.env.*
+**/.env
+**/.env.*
+supabase
+docs
+coverage
+playwright-report
+test-results
+*.log
+/logo_booking*.png
+/marca_booking.png

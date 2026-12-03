@@ -1,0 +1,107 @@
+# Build da imagem Docker e deploy no servidor Hetzner a cada push na master.
+# Ver docs/DEPLOY.md. O build corre aqui (não no servidor); o servidor só faz pull.
+# O mesmo esquema da Casa Particular, com a porta 3001 e a pasta /opt/booking.
+name: Deploy
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGEM: ghcr.io/sergiocury/totalmobi-booking
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # As NEXT_PUBLIC_* são públicas (vão para o browser): ficam em "Variables"
+      # do repositório, não em "Secrets".
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGEM }}:latest
+            ${{ env.IMAGEM }}:${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_APP_URL=${{ vars.NEXT_PUBLIC_APP_URL }}
+            NEXT_PUBLIC_SUPABASE_URL=${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Sem chave de deploy configurada, fica só o build (útil no primeiro teste).
+      - name: Verificar se o deploy está configurado
+        id: config
+        env:
+          CHAVE: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: echo "ativo=$([ -n "$CHAVE" ] && echo sim || echo nao)" >> "$GITHUB_OUTPUT"
+
+      - name: Chave SSH
+        if: steps.config.outputs.ativo == 'sim'
+        env:
+          CHAVE: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          # tr -d '\r': uma chave colada a partir do Windows traz CRLF e o ssh recusa-a.
+          printf '%s\n' "$CHAVE" | tr -d '\r' > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          ssh-keygen -y -f ~/.ssh/deploy > /dev/null || { echo "DEPLOY_SSH_KEY não é uma chave privada válida (ver docs/DEPLOY.md)"; exit 1; }
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+
+      - name: Deploy no servidor
+        if: steps.config.outputs.ativo == 'sim'
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          scp -i ~/.ssh/deploy deploy/docker-compose.yml root@"$HOST":/opt/booking/docker-compose.yml
+          ssh -i ~/.ssh/deploy root@"$HOST" bash -s <<EOF
+          set -e
+          cd /opt/booking
+          # Login só para este pull: o token do Actions expira no fim do job.
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          TAG=${{ github.sha }} docker compose pull
+          TAG=${{ github.sha }} docker compose up -d
+          docker logout ghcr.io
+          docker image prune -f
+          # Guarda a versão em curso (para reverter: ver docs/DEPLOY.md).
+          echo "${{ github.sha }}" >> /opt/booking/versoes.txt
+          EOF
+
+      - name: Confirmar que responde
+        if: steps.config.outputs.ativo == 'sim'
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+        run: |
+          for i in $(seq 1 20); do
+            if ssh -i ~/.ssh/deploy root@"$HOST" 'curl -fsS -o /dev/null http://127.0.0.1:3001/favicon.ico'; then echo "No ar."; exit 0; fi
+            sleep 3
+          done
+          echo "A app não respondeu em 60 s"; ssh -i ~/.ssh/deploy root@"$HOST" 'docker logs --tail 80 booking'; exit 1
